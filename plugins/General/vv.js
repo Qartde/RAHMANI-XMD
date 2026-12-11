@@ -1,105 +1,109 @@
 const { bmbtz } = require('../../devbmb/bmbtz');
-const { downloadMediaMessage } = require('@whiskeysockets/baileys');
-const fs = require('fs-extra');
+let { Sticker, StickerTypes } = require('wa-sticker-formatter');
 
 bmbtz({
     nomCom: "vv",
-    alias: ["viewonce", "save", "keep"],
-    categorie: "General",
-    reaction: "👁️"
+    alias: ["view", "keep", "grab"],
+    categorie: "General"
 }, async (dest, client, commandeOptions) => {
-    const { repondre, msgRepondu, auteurMessage } = commandeOptions;
+    const { repondre, msgRepondu, superUser } = commandeOptions;
 
-    if (!msgRepondu) {
-        return await repondre('📥 *Reply to the View Once message you want to save.*');
+    // Check if the user is a superUser
+    if (!superUser) {
+        await repondre('❌ Only mods can use this command');
+        return;
     }
 
-    try {
-        // 1. Unwrap the View Once message container
-        let innerMsg = msgRepondu;
-        
-        if (msgRepondu.viewOnceMessage?.message) {
-            innerMsg = msgRepondu.viewOnceMessage.message;
-        } else if (msgRepondu.viewOnceMessageV2?.message) {
-            innerMsg = msgRepondu.viewOnceMessageV2.message;
-        } else if (msgRepondu.viewOnceMessageV2Extension?.message) {
-            innerMsg = msgRepondu.viewOnceMessageV2Extension.message;
+    // Check if a message was replied to
+    if (!msgRepondu) {
+        await repondre('📥 Reply to the message you want to save');
+        return;
+    }
+
+    let msg;
+    const contextInfo = {
+        forwardingScore: 999,
+        isForwarded: true,
+        forwardedNewsletterMessageInfo: {
+            newsletterJid: "120363382023564830@newsletter",
+            newsletterName: "𝙱.𝙼.𝙱-𝚇𝙼𝙳",
+            serverMessageId: 1
         }
+    };
 
-        // 2. Identify media type
-        let mediaType = '';
-        if (innerMsg.imageMessage) mediaType = 'image';
-        else if (innerMsg.videoMessage) mediaType = 'video';
-        else if (innerMsg.audioMessage) mediaType = 'audio';
-
-        if (!mediaType) {
-            return await repondre('❌ *This is not a View Once image, video, or audio.*');
-        }
-
-        await repondre('⏳ *Processing media, please wait...*');
-
-        // 3. Download the media stream
-        const stream = await downloadMediaMessage(
-            { message: innerMsg, key: msgRepondu.key },
-            'stream',
-            {},
-            { logger: console, reuploadRequest: client.updateMediaMessage }
-        );
-
-        // 4. Convert stream to Buffer safely
-        let buffer = Buffer.from([]);
-        for await (const chunk of stream) {
-            buffer = Buffer.concat([buffer, chunk]);
-        }
-
-        if (!buffer || buffer.length === 0) {
-            return await repondre('❌ *Failed to download. The media might have expired.*');
-        }
-
-        const contextInfo = {
-            forwardingScore: 999,
-            isForwarded: true,
-            forwardedNewsletterMessageInfo: {
-                newsletterJid: "120363353854480831@newsletter",
-                newsletterName: "RAHMANI-XMD",
-                serverMessageId: 1
+    // Quoted contact, same as the original
+    const quotedContact = {
+        key: {
+            fromMe: false,
+            participant: `0@s.whatsapp.net`,
+            remoteJid: "status@broadcast"
+        },
+        message: {
+            contactMessage: {
+                displayName: "B.M.B VERIFIED ✅",
+                vcard: "BEGIN:VCARD\nVERSION:3.0\nFN:B.M.B VERIFIED ✅\nORG:BMB-TECH BOT;\nTEL;type=CELL;type=VOICE;waid=255767862457:+255767862457\nEND:VCARD"
             }
-        };
+        }
+    };
 
-        let msgToSend;
-        if (mediaType === 'image') {
-            msgToSend = {
-                image: buffer,
-                caption: innerMsg.imageMessage.caption || "👁️ *View Once Image Saved*",
+    try {
+        // Handle image message
+        if (msgRepondu.imageMessage) {
+            let media = await client.downloadAndSaveMediaMessage(msgRepondu.imageMessage);
+            msg = {
+                image: { url: media },
+                caption: msgRepondu.imageMessage.caption || "",
                 contextInfo
             };
-        } else if (mediaType === 'video') {
-            msgToSend = {
-                video: buffer,
-                caption: innerMsg.videoMessage.caption || "👁️ *View Once Video Saved*",
+
+        // Handle video message
+        } else if (msgRepondu.videoMessage) {
+            let media = await client.downloadAndSaveMediaMessage(msgRepondu.videoMessage);
+            msg = {
+                video: { url: media },
+                caption: msgRepondu.videoMessage.caption || "",
+                gifPlayback: true,
                 contextInfo
             };
-        } else if (mediaType === 'audio') {
-            msgToSend = {
-                audio: buffer,
+
+        // Handle audio message
+        } else if (msgRepondu.audioMessage) {
+            let media = await client.downloadAndSaveMediaMessage(msgRepondu.audioMessage);
+            msg = {
+                audio: { url: media },
                 mimetype: 'audio/mp4',
-                ptt: true, // Send as voice note
                 contextInfo
+            };
+
+        // Handle sticker message
+        } else if (msgRepondu.stickerMessage) {
+            let media = await client.downloadAndSaveMediaMessage(msgRepondu.stickerMessage, '', true, 'sticker');
+            let stickerMess = new Sticker(media, {
+                pack: 'BMB-TECH',
+                type: StickerTypes.CROPPED,
+                categories: ["🤩", "🎉"],
+                id: "12345",
+                quality: 70,
+                background: "transparent"
+            });
+            const stickerBuffer2 = await stickerMess.toBuffer();
+            msg = { sticker: stickerBuffer2 };
+
+        // Handle text message
+        } else {
+            msg = { 
+                text: msgRepondu.conversation || "📝 Message copied",
+                contextInfo 
             };
         }
 
-        // 5. Send the saved media back to the chat
-        await client.sendMessage(dest, msgToSend);
-        await repondre('✅ *Success!* Media saved permanently.');
+        // Send straight to dest (group or chat), same as the original vv
+        await client.sendMessage(dest, msg, { quoted: quotedContact });
+        
+        await repondre('✅ Message saved successfully!');
 
     } catch (error) {
-        console.error("VV Error Details:", error);
-        
-        // Custom error handler to give useful feedback
-        if (error.message.includes("decrypt")) {
-            await repondre("❌ *Decryption failed.* The media key is invalid or expired.");
-        } else {
-            await repondre("❌ *Failed to process.* Ensure you are replying to a fresh View Once message and your Baileys is updated.");
-        }
+        console.error("Error processing the message:", error);
+        await repondre("❌ Failed to process the message. Try again.");
     }
 });
